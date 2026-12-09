@@ -1,0 +1,58 @@
+#!/bin/bash
+
+set -x
+set -euo pipefail
+
+if [ -z "${LEMONADE_DIR:-}"]; then
+	LEMONADE_DIR="$HOME/llm/lemonade"
+fi
+LEMONADE_DIR=$(readlink -f "$LEMONADE_DIR")
+mkdir -pv "$LEMONADE_DIR"/{cache,data,config}
+
+if [ -z "${MODELS_DIR:-}"]; then
+	if [ -d "$HOME/llm/models" ]; then
+		MODELS_DIR="$HOME/llm/models"
+	else
+		MODELS_DIR="$LEMONDADE_DIR/models"
+		mkdir -pv "$MODELS_DIR"
+	fi
+fi
+MODELS_DIR=$(readlink -f "$MODELS_DIR")
+chmod -Rv 777 $LEMONADE_DIR
+
+RENDER_GID=$(getent group render | cut -d: -f3)
+VIDEO_GID=$(getent group video | cut -d: -f3)
+
+if [ -z "${DRI_RENDER_DEVICE:-}" ]; then
+	DRI_RENDER_DEVICE=/dev/dri/$(ls -1 /dev/dri \
+		| grep -v '^by-path$\|^card' \
+		| head -n1)
+fi
+
+cat > $LEMONADE_DIR/config/config.json <<EOF
+{
+	"llamacpp": {
+		"backend": "vulkan"
+	}
+}
+EOF
+
+if [ -z "${LEMONDADE_PORT:-}" ]; then
+	LEMONDADE_PORT=13305
+fi
+
+docker stop lemonade-server || true
+
+docker container rm lemonade-server || true
+
+docker run -d \
+	--name lemonade-server \
+	--device "$DRI_RENDER_DEVICE" \
+	--group-add $RENDER_GID \
+	--group-add $VIDEO_GID \
+	-p 127.0.0.1:$LEMONDADE_PORT:$LEMONDADE_PORT \
+	-v "$MODELS_DIR:/opt/lemonade/llama" \
+	-v "$LEMONADE_DIR/cache:/opt/lemonade/.cache/huggingface" \
+	-v "$LEMONADE_DIR/data:/opt/lemonade/.cache/lemonade" \
+	-v "$LEMONADE_DIR/config:/opt/lemonade/.config/lemonade" \
+	ghcr.io/lemonade-sdk/lemonade-server:latest
